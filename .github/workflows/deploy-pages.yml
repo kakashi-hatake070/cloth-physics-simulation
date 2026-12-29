@@ -1,0 +1,61 @@
+name: Deploy cloth simulation to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare a browser entry point
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from textwrap import indent
+
+          source = Path("Physics simulation/touch.py").read_text().expandtabs(4)
+          setup, loop = source.split("while True:\n", 1)
+          desktop_display = "pygame.display.set_mode((0, 0), pygame.FULLSCREEN)"
+          if desktop_display not in setup:
+              raise SystemExit("Update the browser wrapper for the new desktop display setup.")
+          setup = setup.replace(desktop_display, "pygame.display.set_mode((1440, 760))")
+          loop = loop.replace("exit()", "pygame.quit()\n            return")
+          browser_loop = "while True:\n" + loop.rstrip() + "\n    await asyncio.sleep(0)\n"
+          program = "import asyncio\n\nasync def main():\n" + indent(setup + browser_loop, "    ") + "\nasyncio.run(main())\n"
+          output = Path("web-app/main.py")
+          output.parent.mkdir()
+          output.write_text(program)
+          compile(program, str(output), "exec")
+          PY
+      - name: Package the Pygame app
+        run: |
+          python3 -m venv .pygbag
+          .pygbag/bin/python -m pip install pygbag==0.9.3
+          .pygbag/bin/python -m pygbag --build --title "Interactive Cloth Simulation" web-app
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: web-app/build/web
+
+  deploy:
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
